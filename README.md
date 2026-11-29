@@ -9,6 +9,10 @@ limits and no dependency on an external service.
 
 ![Interactive Mapper, linked projection and population inspector](docs/screenshots/desktop.png)
 
+**[Follow a branch in five minutes](docs/first-exploration.md).**
+Start with the built-in sample, inspect the observations behind a node, and
+see how a cover change affects the graph.
+
 ## Install and start
 
 Install **Julia 1.12 or newer**. In Julia, press `]` to enter package mode:
