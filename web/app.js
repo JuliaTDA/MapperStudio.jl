@@ -50,7 +50,7 @@ function populateDatasetControls(dataset, suppliedConfig){
 }
 async function loadDataset(kind){
   const revision=++state.revision;
-  await task(null,"Loading dataset…",async()=>{const dataset=await api('/api/demo',{kind,n:600});if(revision!==state.revision)return;await installDataset(dataset);});
+  await task(null,"Loading dataset…",async()=>{const dataset=await api('/api/demo',{kind,n:600});if(revision!==state.revision)return;await installDataset(dataset, {expectedCycles: {branches:0,circle:1,torus:2,clusters:0}[kind]});});
 }
 async function installDataset(dataset, restored={}) {
   const revision=state.revision;
@@ -59,6 +59,7 @@ async function installDataset(dataset, restored={}) {
   for(const id of ['graph','scatter','legend','preprocessing'])$(id).replaceChildren();
   $('tooltip').hidden=true;$('graph-metrics').textContent='Waiting for a model';$('model-description').textContent=dataset.name;
   populateDatasetControls(dataset,restored.config);
+  $('sweep-cycles').value=restored.expectedCycles ?? '';
   if(restored.view){state.view=restored.view;for(const [key,val]of Object.entries(state.view))if($(key))$(key).value=val;}
   $('ph-output').innerHTML='<div class="empty-state"><span class="empty-symbol">∿</span><h2>Explore persistence in this dataset</h2><p>Compute the structures that survive across scales.</p></div>';
   for(const id of ['sweep-output','tomato-output','ts-output','multi-output'])$(id).replaceChildren();
@@ -193,10 +194,47 @@ function requireModel(){if(!state.model)throw new Error('Build a Mapper first.')
 function scopedTask(button,message,work){const revision=state.revision;return task(button,message,async()=>{const result=await work();if(revision!==state.revision)return null;return result;});}
 $('run-ph').addEventListener('click',()=>scopedTask($('run-ph'),'Computing persistent homology…',async()=>{const payload=requireModel(),sample=Number($('ph-sample').value),dimension=Number($('ph-dimension').value);const result=await api('/api/persistence',{...payload,sample,dimension,selected:$('ph-scope').value==='selected'?[...state.selected]:null});if(payload.dataset_id!==state.dataset.id)return;state.ph=result;plotPH(result);$('export-ph').disabled=false;status(`Persistence ready: ${result.sample_n} landmarks, metric ${result.metric}.`);return result;}));
 $('ph-dimension').addEventListener('change',()=>{const max=$('ph-dimension').value==='2'?80:300;$('ph-sample').max=max;$('ph-sample').value=Math.min(max,Number($('ph-sample').value));});
-$('run-sweep').addEventListener('click',()=>task($('run-sweep'),'Comparing cover configurations…',async()=>{const payload=requireModel(),resolutions=$('sweep-resolutions').value.split(',').map(Number),gains=$('sweep-gains').value.split(',').map(Number);const result=await api('/api/sensitivity',{...payload,resolutions,gains});if(payload.dataset_id!==state.dataset.id)return;$('sweep-output').innerHTML=`<p class="result-note">${esc(result.note)}</p><div class="sweep-grid"></div>`;const max=Math.max(...result.results.map(r=>r.nodes));for(const cell of result.results){const b=document.createElement('button');b.className='sweep-cell';b.innerHTML=`<b>${cell.resolution} intervals · ${fmt(cell.gain,1)}×</b><p>${cell.nodes} nodes · ${cell.edges} edges</p><div class="sweep-shape"><span style="width:${100*cell.nodes/max}%"></span></div><p>${cell.components} components · ${cell.graph_cycles} cycles</p><p>${fmt(cell.coverage*100,0)}% covered · ${fmt(cell.elapsed,2)} s</p>`;b.addEventListener('click',async()=>{setConfig({...payload.config,resolution:cell.resolution,gain:cell.gain});switchTab('mapper');await runMapper();});$('sweep-output').querySelector('.sweep-grid').append(b);}status('Sweep complete. Click a model to explore it.');}));
+$('run-sweep').addEventListener('click', () => task($('run-sweep'), 'Comparing cover configurations…', async () => {
+  const payload = requireModel();
+  const resolutions = $('sweep-resolutions').value.split(',').map(Number);
+  const gains = $('sweep-gains').value.split(',').map(Number);
+  const repeats = Number($('sweep-repeats').value);
+  const expected_cycles = $('sweep-cycles').value === '' ? null : Number($('sweep-cycles').value);
+  const result = await api('/api/sensitivity', {...payload, resolutions, gains, repeats, expected_cycles});
+  if (payload.dataset_id !== state.dataset.id) return;
+  const target = result.expected_cycles == null ? '' : ' · target ' + fmt(result.expected_cycles);
+  $('sweep-output').innerHTML = `<p class="result-note">${esc(result.note)}</p>
+    <p class="hint">${result.repeats} paired draws · ${result.sample_n} rows per draw · seed ${result.seed}</p>
+    <div class="table-wrap"><table><thead><tr><th>Configuration</th><th>Nodes / edges</th>
+    <th>Components</th><th>Coverage</th><th>Fit (s)</th><th>Stability (Jaccard)</th>
+    <th>Pair separation</th><th>Graph cycles${target}</th><th>Cycle error</th></tr></thead><tbody></tbody></table></div>`;
+  const body = $('sweep-output').querySelector('tbody');
+  for (const cell of result.results) {
+    const row = body.insertRow();
+    const button = document.createElement('button');
+    button.className = 'text-button';
+    button.textContent = `${cell.resolution} intervals · ${fmt(cell.gain)}×`;
+    button.addEventListener('click', async () => {
+      setConfig({...payload.config, resolution:cell.resolution, gain:cell.gain});
+      switchTab('mapper');
+      await runMapper();
+    });
+    row.insertCell().append(button);
+    const stats = [`${cell.nodes} / ${cell.edges}`, cell.components, fmt(cell.coverage*100,1)+'%',
+      fmt(cell.elapsed,2), `${fmt(cell.coassociation_jaccard)} (${cell.informative_repeats}/${result.repeats})`,
+      fmt(cell.pair_separation), cell.graph_cycles, fmt(cell.cycle_error)];
+    for (const value of stats) row.insertCell().textContent = value;
+  }
+  status('Sweep complete. Select a configuration to explore it.');
+}));
 $('run-tomato').addEventListener('click',()=>task($('run-tomato'),'Finding populations with ToMATo…',async()=>{const payload=requireModel();const result=await api('/api/clustering',{...payload,k:Number($('tomato-k').value),tau:Number($('tomato-tau').value)});if(payload.dataset_id!==state.dataset.id)return;$('tomato-output').innerHTML=`<p class="result-note">${esc(result.note)}</p><div class="result-metrics"><div><b>${result.groups.length}</b>populations</div><div><b>${result.peaks.length}</b>recorded peaks</div></div><div class="group-grid"></div>`;for(const group of result.groups){const button=document.createElement('button');button.className='secondary';button.textContent=`${group.name} · ${group.rows.length} rows`;button.addEventListener('click',()=>{selectRows(group.rows);switchTab('mapper');});$('tomato-output').querySelector('.group-grid').append(button);}const save=document.createElement('button');save.textContent='Save populations as groups';save.className='primary';save.addEventListener('click',()=>{result.groups.forEach(g=>addGroup(g.name,g.rows));renderGroups();save.disabled=true;notify('Populations saved.');});$('tomato-output').append(save);status('ToMATo complete.');}));
 $('run-ts').addEventListener('click',()=>task($('run-ts'),'Computing persistence in time windows…',async()=>{const payload=requireModel(),result=await api('/api/timeseries',{...payload,column:$('ts-column').value,dimension:Number($('ts-dim').value),delay:Number($('ts-delay').value),window:Number($('ts-window').value),step:Number($('ts-step').value)});if(payload.dataset_id!==state.dataset.id)return;$('ts-output').innerHTML=`<p class="result-note">${esc(result.note)}</p><div class="plot-panel"><h2>Maximum persistence per window</h2><p>H0 blue · H1 purple · finite bars only</p><div id="ts-chart"></div></div><div class="table-wrap"><table><thead><tr><th>Start</th><th>End (states)</th><th>Last source row</th><th>Maximum H1</th></tr></thead><tbody>${result.windows.map(w=>`<tr><td>${w.start}</td><td>${w.stop}</td><td>${w.source_stop}</td><td>${fmt(w.max_persistence[1]??0)}</td></tr>`).join('')}</tbody></table></div>`;const chart=chartFrame(700,300,'Window start index','Maximum persistence'),maxX=result.windows.at(-1).start,maxY=Math.max(1e-10,...result.windows.flatMap(w=>w.max_persistence));tickLabels(chart,maxX,maxY);for(let dim=0;dim<2;dim++)chart.svg.append(element('polyline',{points:result.windows.map(w=>`${chart.x(w.start/maxX)},${chart.y((w.max_persistence[dim]??0)/maxY)}`).join(' '),fill:'none',stroke:dim?'#8262b8':'#477dbc','stroke-width':2}));$('ts-chart').append(chart.svg);status('Time-series analysis complete.');}));
-$('run-multi').addEventListener('click',()=>task($('run-multi'),'Computing function-Rips and the Hilbert surface…',async()=>{const payload=requireModel(),result=await api('/api/multiparameter',{...payload,sample:Number($('multi-sample').value),dimension:Number($('multi-dim').value)});if(payload.dataset_id!==state.dataset.id)return;$('multi-output').innerHTML=`<p class="result-note">${esc(result.note)}</p><div class="result-metrics"><div><b>${result.landmarks.length}</b>landmarks</div><div><b>${result.simplices}</b>simplices</div></div><div class="heatmap-panel"><h2>Dimension of H${result.dimension}</h2><div id="multi-chart"></div></div>`;const svg=element('svg',{viewBox:'0 0 440 400',role:'img','aria-label':'Hilbert surface, scale by first lens'}),max=Math.max(1,...result.hilbert.flat());result.hilbert.forEach((row,i)=>row.forEach((value,j)=>{const x=55+i*32,y=330-(j+1)*28;const rect=element('rect',{x,y,width:31,height:27,fill:interpolate(value/max)});rect.append(element('title',{},`Scale ${fmt(result.scales[i])}, lens ${fmt(result.levels[j])}: H${result.dimension} = ${value}`));svg.append(rect,element('text',{x:x+15,y:y+18,'text-anchor':'middle',fill:value/max>.75?'#fff':'#20304a','font-size':10},value));}));for(let i=0;i<10;i+=3){svg.append(element('text',{x:70+i*32,y:349,class:'chart-label','text-anchor':'middle'},fmt(result.scales[i],2)),element('text',{x:48,y:315-i*28,class:'chart-label','text-anchor':'end'},fmt(result.levels[i],2)));}svg.append(element('text',{x:220,y:379,class:'chart-label','text-anchor':'middle'},'Distance scale'),element('text',{x:14,y:170,class:'chart-label','text-anchor':'middle',transform:'rotate(-90 14 170)'},'First lens'));$('multi-chart').append(svg);const exportButton=document.createElement('button');exportButton.className='secondary';exportButton.textContent='Export surfaces and landmarks';exportButton.addEventListener('click',()=>exportJSON('function-rips.json',result));$('multi-output').append(exportButton);status('Multiparameter surface complete.');}));
+$('run-multi').addEventListener('click', () => task($('run-multi'), 'Computing the function-Rips surface…', async () => {
+  const payload = requireModel();
+  const result = await api('/api/multiparameter', {...payload, sample:Number($('multi-sample').value),
+    dimension:Number($('multi-dim').value)});
+  if (payload.dataset_id === state.dataset.id) showSliceExplorer(payload.dataset_id, result);
+}));
 
 function connectedNodeGroups(nodes,edges){const eligible=new Set(nodes.map(n=>n.id)),adj=new Map(nodes.map(n=>[n.id,[]]));for(const e of edges)if(eligible.has(e.source)&&eligible.has(e.target)){adj.get(e.source).push(e.target);adj.get(e.target).push(e.source);}const seen=new Set(),components=[];for(const n of nodes){if(seen.has(n.id))continue;const ids=[],queue=[n.id];seen.add(n.id);while(queue.length){const i=queue.pop();ids.push(i);for(const j of adj.get(i))if(!seen.has(j)){seen.add(j);queue.push(j);}}components.push(ids);}return components;}
 $('autogroup').addEventListener('click',()=>{if(!state.model)return;const components=connectedNodeGroups(state.model.nodes,state.model.edges);components.forEach((nodes,i)=>addGroup('Component '+(i+1),nodes.flatMap(id=>state.model.nodes[id-1].members)));renderGroups();notify(`${components.length} components saved as groups.`);});
@@ -268,3 +306,108 @@ $('choose-image').addEventListener('click',()=>$('image-file').click());
 $('image-file').addEventListener('change',()=>task(null,'Reading local image…',async()=>{const file=$('image-file').files[0];if(!file)return;if(file.size>20*1024*1024)throw new Error('The image must be no larger than 20 MB.');const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();const factor=Math.min(1,96/Math.max(img.width,img.height)),w=Math.max(3,Math.round(img.width*factor)),h=Math.max(3,Math.round(img.height*factor)),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0,w,h);const pixels=ctx.getImageData(0,0,w,h).data;imagePixels=Array.from({length:h},(_,y)=>Array.from({length:w},(_,x)=>{const i=(y*w+x)*4;return (.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2])/255;}));previewImage();$('image-output').replaceChildren();status(`Image ready: ${w} × ${h} pixels.`);}finally{URL.revokeObjectURL(url);$('image-file').value='';}}));
 $('run-image').addEventListener('click',()=>task($('run-image'),'Computing cubical persistence…',async()=>{const result=await api('/api/image',{pixels:imagePixels,filtration:$('image-filtration').value,cutoff:Number($('image-cutoff').value),invert:$('image-invert').checked});$('image-output').innerHTML=`<p class="result-note">${esc(result.note)}</p><div class="result-metrics">${result.summary.map(s=>`<div><b>${s.features}</b>bars H${s.dimension}</div>`).join('')}</div><div class="plot-panel"><h2>Euler characteristic</h2><p>χ = components − loops at each scale</p><div id="image-euler"></div></div><div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Birth</th><th>Death</th><th>Persistence</th></tr></thead><tbody>${result.bars.slice(0,200).map(b=>`<tr><td>H${b.dimension}</td><td>${fmt(b.birth)}</td><td>${b.death==null?'∞ / censored':fmt(b.death)}</td><td>${fmt(b.persistence)}</td></tr>`).join('')}</tbody></table></div>`;const curve=result.euler,maxY=Math.max(1,...curve.values.map(Math.abs)),chart=chartFrame(680,260,'Shifted scale','Euler χ');const min=Math.min(0,...curve.values),max=Math.max(1,...curve.values),y=v=>chart.y((v-min)/(max-min));for(let i=0;i<=4;i++)chart.svg.append(element('text',{x:chart.box.left-6,y:chart.y(i/4)+3,class:'chart-label','text-anchor':'end'},fmt(min+(max-min)*i/4,0)));chart.svg.append(element('polyline',{points:curve.values.map((v,i)=>`${chart.x(curve.scales[i]/result.threshold)},${y(v)}`).join(' '),fill:'none',stroke:'var(--ocean)','stroke-width':2}));$('image-euler').append(chart.svg);const b=document.createElement('button');b.className='secondary';b.textContent='Export persistence and Euler';b.addEventListener('click',()=>exportJSON('image-tda.json',result));$('image-output').append(b);status('Cubical analysis complete.');}));
 loadDataset('branches');
+
+function showSliceExplorer(datasetId, result) {
+  const output = $('multi-output');
+  const dimension = result.dimension;
+  output.innerHTML = `<p class="result-note">${esc(result.note)}</p>
+    <p>${result.landmarks.length} landmarks · ${result.simplices} simplices</p>
+    <div class="plot-row"><div class="plot-panel"><h2>Dimension of H${dimension}</h2>
+    <p>Click the surface to move the line, or use the slope and intercept controls.</p>
+    <div id="multi-chart"></div></div><div class="plot-panel"><h2>Barcode along the line</h2>
+    <div class="analysis-controls"><label>Relative slope <select id="slice-slope">
+    <option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option>
+    </select></label><label>Relative intercept <input id="slice-intercept" type="range" min="-1" max="1" step="0.001" value="0"></label></div>
+    <p id="slice-caption" aria-live="polite"></p><div id="slice-bars"></div></div></div>
+    <button id="slice-export" class="secondary">Export surfaces, slice and landmarks</button>`;
+  const svg = element('svg', {viewBox:'0 0 440 400',role:'img','aria-label':'Hilbert surface with selected line'});
+  const box = {left:70, right:358, top:64, bottom:316};
+  const x = u => box.left + u * (box.right - box.left);
+  const y = v => box.bottom - v * (box.bottom - box.top);
+  const max = Math.max(1, ...result.hilbert.flat());
+  for (const [i, row] of result.hilbert.entries()) {
+    for (const [j, value] of row.entries()) {
+      const cx = x(i/(result.scales.length-1)), cy = y(j/(result.levels.length-1));
+      const rect = element('rect',{x:cx-15, y:cy-13, width:31, height:27, fill:interpolate(value/max)});
+      rect.append(element('title',{}, `Scale ${fmt(result.scales[i])}, lens ${fmt(result.levels[j])}, H${dimension} = ${value}`));
+      svg.append(rect,element('text',{x:cx,y:cy+4,'text-anchor':'middle',fill:value/max>.75?'#fff':'#20304a','font-size':10},value));
+    }
+  }
+  for (let i=0; i<result.scales.length; i+=3) {
+    svg.append(element('text',{x:x(i/(result.scales.length-1)),y:350,class:'chart-label','text-anchor':'middle'},fmt(result.scales[i],2)),
+      element('text',{x:49,y:y(i/(result.levels.length-1))+4,class:'chart-label','text-anchor':'end'},fmt(result.levels[i],2)));
+  }
+  svg.append(element('text',{x:220,y:379,class:'chart-label','text-anchor':'middle'},'Distance scale'),
+    element('text',{x:14,y:180,class:'chart-label','text-anchor':'middle',transform:'rotate(-90 14 180)'},'First lens'));
+  const line = element('line',{stroke:'#171f32','stroke-width':3,'stroke-linecap':'round'});
+  svg.append(line);
+  $('multi-chart').append(svg);
+  const slopeInput = $('slice-slope'), interceptInput = $('slice-intercept'), caption = $('slice-caption');
+  const bars = $('slice-bars'), exportButton = $('slice-export');
+  const lo = result.levels[0], span = result.levels.at(-1)-lo, scale = result.scales.at(-1);
+  let serial = 0;
+  function display(slice) {
+    result.slice = slice;
+    const slope = slice.direction[1]*scale/span;
+    const intercept = (slice.origin[1]-lo)/span;
+    const start = Math.max(0, -intercept/slope), stop = Math.min(1, (1-intercept)/slope);
+    for (const [key,val] of Object.entries({x1:x(start),y1:y(intercept+slope*start),x2:x(stop),y2:y(intercept+slope*stop)})) line.setAttribute(key,val);
+    caption.textContent = `Lens = ${fmt(slice.origin[1])} + ${fmt(slice.direction[1])} × scale · ${slice.bars.length} intervals`;
+    drawSliceBars(bars, slice, scale);
+    exportButton.disabled = false;
+  }
+  async function update() {
+    const request = ++serial;
+    const slope = Number(slopeInput.value);
+    interceptInput.min = -slope;
+    const origin = [0,lo+Number(interceptInput.value)*span], direction = [1,slope*span/scale];
+    exportButton.disabled = true;
+    caption.textContent = 'Computing slice…';
+    try {
+      const slice = await api('/api/multiparameter/slice', {dataset_id:datasetId, surface_id:result.surface_id, origin, direction});
+      if (request === serial && svg.isConnected) display(slice);
+    } catch (error) {
+      if (request === serial && svg.isConnected) {
+        bars.replaceChildren();
+        caption.textContent = error.message;
+        line.setAttribute('visibility','hidden');
+      }
+    }
+    if (request === serial && !exportButton.disabled) line.removeAttribute('visibility');
+  }
+  svg.addEventListener('click', event => {
+    const point = svgPoint(svg, event);
+    const u = (point.x-box.left)/(box.right-box.left), v = (box.bottom-point.y)/(box.bottom-box.top);
+    if (u<0 || u>1 || v<0 || v>1) return;
+    interceptInput.value = v - Number(slopeInput.value)*u;
+    update();
+  });
+  for (const control of [slopeInput, interceptInput]) control.addEventListener('change', update);
+  exportButton.addEventListener('click',()=>exportJSON('function-rips.json',result));
+  display(result.slice);
+  status('Surface and slice ready.');
+}
+
+function drawSliceBars(container, slice, scale) {
+  container.replaceChildren();
+  if (!slice.bars.length) {
+    container.textContent = `No positive-length H${slice.dimension} intervals on this line.`;
+    return;
+  }
+  const max = Math.max(scale,...slice.bars.map(b=>b.death ?? b.birth))*1.05;
+  const chart = chartFrame(430,Math.max(180,slice.bars.length*10+70),'Distance scale','Intervals');
+  for (const [i,bar] of slice.bars.entries()) {
+    const y = chart.y((i+0.5)/slice.bars.length);
+    const mark = element('line',{x1:chart.x(bar.birth/max),x2:chart.x((bar.death??max)/max),
+      y1:y,y2:y,stroke:'var(--ocean)','stroke-width':3,'stroke-dasharray':bar.death==null?'5 3':'none'});
+    mark.append(element('title',{},`[${fmt(bar.birth)}, ${bar.death==null?'∞':fmt(bar.death)})`));
+    chart.svg.append(mark);
+  }
+  for (let i=0; i<=4; i++) chart.svg.append(element('text',
+    {x:chart.x(i/4),y:chart.box.bottom+14,class:'chart-label','text-anchor':'middle'},fmt(max*i/4,2)));
+  container.append(chart.svg);
+  const key = document.createElement('p');
+  key.className = 'hint';
+  key.textContent = 'Dashed intervals persist indefinitely in this filtration.';
+  container.append(key);
+}

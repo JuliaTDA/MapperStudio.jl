@@ -214,3 +214,61 @@ end
     @test count(==('\n'),String(exported.body))==3
     @test handler(HTTP.Request("POST","/api/import",[],"not-json")).status==422
 end
+
+@testset "Cover evaluation on original row identities" begin
+    cells = [[1,2], [2,3], [1,2]]
+    distances = [0. 1 4; 1 0 3; 4 3 0]
+    @test MS.pair_separation(cells, distances) == 0.5
+    @test MS.pair_separation([[1,2,3]], distances) === nothing
+    @test MS.coassociated_pairs(cells, [2,0,1], 2) == falses(2,2)
+    @test MS.coassociated_pairs([[1,3]], [2,0,1], 2)[1,2]
+
+    ds = circle_fixture()
+    config = Dict("columns"=>["x","y"], "lens1"=>"column:x", "lens2"=>"none",
+                  "scaling"=>"none", "cluster"=>"single", "radius"=>0.25)
+    sweep() = sensitivity(ds, config; resolutions=[8], gains=[1.4], expected_cycles=1, repeats=4)
+    result = sweep()
+    cell = only(result["results"])
+    @test cell["graph_cycles"] == 1 && cell["cycle_error"] == 0
+    @test 0 < cell["coassociation_jaccard"] <= 1
+    @test cell["informative_repeats"] == 4
+    @test cell["pair_separation"] > 0
+    @test only(sweep()["results"])["coassociation_jaccard"] == cell["coassociation_jaccard"]
+    @test result["sample_n"] == 96
+    disabled = only(sensitivity(ds, config; resolutions=[8], gains=[1.4], repeats=0)["results"])
+    @test disabled["coassociation_jaccard"] === nothing && disabled["cycle_error"] === nothing
+    @test_throws ArgumentError sensitivity(ds, config; repeats=11)
+    @test_throws ArgumentError sensitivity(ds, config; fraction=NaN)
+    @test_throws ArgumentError sensitivity(ds, config; expected_cycles=-1)
+end
+
+@testset "Cached slice queries" begin
+    post(path, payload) = handler(HTTP.Request("POST", path, ["Host"=>"localhost"], JSON3.write(payload)))
+    decode(response) = JSON3.read(String(response.body))
+    circle = circle_fixture(36)
+    ds = MS.save_dataset(Dataset(circle.name, ["x","y","level"],
+        Dict("x"=>circle.data["x"], "y"=>circle.data["y"], "level"=>zeros(36))))
+    config = Dict("columns"=>["x","y"], "scaling"=>"none", "lens1"=>"column:level", "lens2"=>"none")
+    surface = decode(post("/api/multiparameter", (;dataset_id=ds.id, config, dimension=1, sample=12)))
+    @test length(surface.landmarks) == 12
+    slice = surface.slice
+    @test slice.dimension == 1 && slice.direction[1] == 1
+    body = (;dataset_id=ds.id, surface_id=surface.surface_id, origin=slice.origin, direction=slice.direction)
+    response = post("/api/multiparameter/slice", body)
+    @test response.status == 200
+    @test decode(response).bars == slice.bars
+    # Rescaling a direction rescales the parameter of every endpoint, leaving the geometric line fixed.
+    faster = decode(post("/api/multiparameter/slice", merge(body, (; direction=2 .* slice.direction))))
+    @test length(slice.bars) > 0
+    @test all(2b.birth ≈ a.birth && 2b.death ≈ a.death for (a,b) in zip(slice.bars,faster.bars))
+    @test post("/api/multiparameter/slice", merge(body, (;direction=[0,1]))).status == 422
+    @test post("/api/multiparameter/slice", merge(body, (;origin=1))).status == 422
+    @test post("/api/multiparameter/slice", merge(body, (;surface_id="expired"))).status == 404
+    other = MS.save_dataset(circle_fixture(36))
+    @test post("/api/multiparameter/slice", merge(body, (;dataset_id=other.id))).status == 404
+    largest = multiparameter_analysis(ds, config; sample=28, dimension=1)
+    @test length(largest["landmarks"]) == 28
+    # Exported JSON uses null for the unbounded endpoint of H0.
+    h0 = decode(post("/api/multiparameter", (;dataset_id=ds.id, config, dimension=0, sample=10)))
+    @test count(b->isnothing(b.death), h0.slice.bars) == 1
+end

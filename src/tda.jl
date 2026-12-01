@@ -114,7 +114,7 @@ function timeseries_analysis(ds, column; dimension=3, delay=2, window=60, step=3
     Dict("windows"=>results,"embedding_n"=>count,"note"=>"CSV row order defines time. Delay and step are indices; use regularly spaced samples. Overlapping windows are dependent. Euclidean distances on the original series, without normalization.")
 end
 
-function multiparameter_analysis(ds, supplied=Dict(); sample=24, dimension=0)
+function multiparameter_surface(ds, supplied; sample=24, dimension=0)
     sample isa Integer && 5<=sample<=28 || throw(ArgumentError("Use between 5 and 28 landmarks."))
     dimension in 0:1 || throw(ArgumentError("The surface supports H0/H1."))
     context=build_context(ds,supplied)
@@ -124,9 +124,30 @@ function multiparameter_analysis(ds, supplied=Dict(); sample=24, dimension=0)
     scale=max(maximum(context.d[ids,ids]),1e-8); lo,hi=extrema(values); hi==lo && (hi=lo+1e-8)
     scales=collect(range(0,scale;length=10)); levels=collect(range(lo,hi;length=10))
     f=MultiparameterPersistence.bifiltration(points,values;dim_max=dimension,max_scale=scale,max_simplices=5000)
-    hilbert=MultiparameterPersistence.hilbert_function(f;scales,levels,dim=dimension)
+    hilbert=MultiparameterPersistence.hilbert_function(f;scales,levels,dim=dimension,max_chain=length(f.simplices))
     euler=MultiparameterPersistence.euler_surface(f;scales,levels)
-    Dict("scales"=>scales,"levels"=>levels,"hilbert"=>[collect(hilbert.values[i,:]) for i in axes(hilbert.values,1)],
+    slice = slice_payload(f, dimension, (0.0, lo), (1.0, (hi - lo)/scale))
+    result = Dict{String,Any}("slice"=>slice, "scales"=>scales,"levels"=>levels,"hilbert"=>[collect(hilbert.values[i,:]) for i in axes(hilbert.values,1)],
         "euler"=>[collect(euler.values[i,:]) for i in axes(euler.values,1)],"dimension"=>dimension,"landmarks"=>ids,
         "simplices"=>length(f.simplices),"note"=>"Exact function-Rips over F₂ on landmarks: scale × first lens. The Euler surface describes the truncated complex, not omitted dimensions. At most 28 landmarks and a 10×10 grid.")
+    return (; filtration=f, dimension, result)
+end
+
+function multiparameter_analysis(ds, supplied=Dict(); kwargs...)
+    return multiparameter_surface(ds, supplied; kwargs...).result
+end
+
+function slice_payload(filtration, dimension, origin, direction)
+    for coordinates in (origin, direction)
+        coordinates isa Union{Tuple, AbstractVector} && length(coordinates) == 2 &&
+            all(v -> v isa Real && !(v isa Bool) && isfinite(v), coordinates) ||
+            throw(ArgumentError("The line needs two finite coordinates for both origin and direction."))
+    end
+    all(>(0), direction) || throw(ArgumentError("Both direction coordinates must be positive."))
+    diagram = MultiparameterPersistence.slice_barcode(filtration; origin, direction, dim=dimension)
+    bars = map(diagram) do bar
+        b, d = TDAPersistenceDiagrams.birth(bar), TDAPersistenceDiagrams.death(bar)
+        (; birth=b, death=isfinite(d) ? d : nothing)
+    end
+    return (; origin=collect(origin), direction=collect(direction), dimension, bars)
 end

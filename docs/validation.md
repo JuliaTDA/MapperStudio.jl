@@ -136,3 +136,16 @@ selection bias. The graph's cycle rank is distinct from point-cloud PH.
 This release covers the workflows in the [feature matrix](ayasdi-research.md).
 Proprietary Neighborhood lenses, enterprise collaboration, supervised ensembles,
 and automatic guarantees of an optimal model remain outside the implementation.
+
+## Paired subsampling and line queries
+
+Run `python scripts/check_sensitivity.py` with KeplerMapper 2.1.0, scikit-learn,
+SciPy and NumPy installed. The script uses 120 equally spaced points on a circle,
+eight closed cover intervals, gain 1.4 and a single-linkage cut at 0.25.
+Four paired 55% subsamples use seed 2007 and shared original row IDs. Julia and
+KeplerMapper both recovered one graph cycle, a mean coassociation Jaccard of
+0.776418629742 and pair separation of 0.660830652730.
+
+The REST tests compare rescaled lines on the same stored bifiltration, verify
+infinite H₀ deaths and reject expired or mismatched surface IDs. The browser
+check changes the selected slope and checks the resulting barcode.

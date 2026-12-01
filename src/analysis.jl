@@ -137,11 +137,11 @@ function refiner_for(cfg)
     TDAmapper.Refiners.Hierarchical(linkage=Symbol(kind),threshold=cfg["radius"],metric=metric)
 end
 
-function construct_mapper(ds, cfg, matrix, d, lenses)
+function construct_mapper(cfg, matrix, d, lenses)
     points=MetricSpaces.EuclideanSpace(matrix)
     nerve=cfg["nerve"]=="jaccard" ? TDAmapper.Nerves.JaccardNerve(Float64(cfg["edge_threshold"])) : TDAmapper.Nerves.SimpleNerve()
     if cfg["algorithm"]=="ball"
-        remaining=trues(rowcount(ds)); cells=Vector{Int}[]
+        remaining=trues(size(matrix, 2)); cells=Vector{Int}[]
         # Greedy epsilon net; stop with a clear error rather than leaving rows uncovered.
         while any(remaining)
             id=findfirst(remaining); cell=findall(<=(cfg["ball_radius"]),d[id,:])
@@ -206,20 +206,6 @@ end
 
 function analyze(ds::Dataset, supplied=Dict())
     started=time(); context=build_context(ds,supplied)
-    M=construct_mapper(ds,context.cfg,context.matrix,context.d,context.lenses)
+    M=construct_mapper(context.cfg,context.matrix,context.d,context.lenses)
     graph_payload(ds,M,context;elapsed=time()-started)
-end
-
-function sensitivity(ds, supplied; resolutions=[6,10,14,18], gains=[1.3,1.7,2.2])
-    1<=length(resolutions)*length(gains)<=20 || throw(ArgumentError("Compare up to 20 configurations."))
-    context=build_context(ds,supplied); results=Any[]
-    context.cfg["algorithm"]=="classic" || throw(ArgumentError("Comparing resolution and gain requires classic Mapper. Ball Mapper uses radius and centers."))
-    for resolution in resolutions, gain in gains
-        cfg=config_for(ds,merge(context.cfg,Dict("resolution"=>resolution,"gain"=>gain)))
-        t=time(); M=construct_mapper(ds,cfg,context.matrix,context.d,context.lenses)
-        c=length(connected_components(M.g)); covered=length(unique(vcat(Int[],M.C...)))
-        push!(results,Dict("resolution"=>resolution,"gain"=>gain,"nodes"=>nv(M.g),"edges"=>ne(M.g),
-            "components"=>c,"graph_cycles"=>ne(M.g)-nv(M.g)+c,"coverage"=>covered/rowcount(ds),"elapsed"=>time()-t))
-    end
-    Dict("results"=>results,"note"=>"Descriptive sensitivity analysis. No configuration is declared optimal or statistically stable.")
 end

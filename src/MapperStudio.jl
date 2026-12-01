@@ -18,6 +18,7 @@ const MAX_BYTES = 20 * 1024 * 1024
 
 include("data.jl")
 include("analysis.jl")
+include("sensitivity.jl")
 include("explain.jl")
 include("tda.jl")
 include("server.jl")

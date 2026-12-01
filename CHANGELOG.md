@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — 5 October 2026
+## Unreleased
+
+- Explore H₀/H₁ barcodes on selectable lines through the function-Rips Hilbert surface and export the selected line and intervals.
+- Compare Mapper configurations using seeded subsample coassociation, geometric separation and an optional expected graph cycle count.
+
+## 5 October 2026
 
 - Translate the interface, accessibility labels, CLI help, Julia errors,
   scientific notes, research page, demo data and export filenames to English.

@@ -1,5 +1,8 @@
 const DATASETS = Dict{String,Dataset}()
 const ANALYSES = Dict{String,Dict{String,Any}}()
+# Bifiltrations stay in memory for repeated line queries on the same landmarks.
+const SURFACES = Dict{String,Tuple{String,MultiparameterPersistence.Bifiltration,Int}}()
+const SURFACE_ORDER = String[]
 const DATA_ORDER = String[]
 const ANALYSIS_ORDER = String[]
 const STORE_LOCK = ReentrantLock()
@@ -20,6 +23,26 @@ function get_dataset(id)
         haskey(DATASETS,id) || throw(KeyError("Table not found. Reimport the CSV or open the workspace."))
         DATASETS[id]
     end
+end
+
+function save_surface(dataset_id, surface)
+    id = string(uuid4())
+    lock(STORE_LOCK) do
+        SURFACES[id] = (dataset_id, surface.filtration, surface.dimension)
+        push!(SURFACE_ORDER, id)
+        length(SURFACE_ORDER) > 8 && delete!(SURFACES, popfirst!(SURFACE_ORDER))
+    end
+    return merge(surface.result, Dict("surface_id"=>id))
+end
+
+function stored_slice(dataset_id, body)
+    surface = lock(STORE_LOCK) do
+        get(SURFACES, get(body, "surface_id", nothing), nothing)
+    end
+    (isnothing(surface) || first(surface) != dataset_id) &&
+        throw(KeyError("Surface not found for this table. Compute it again."))
+    _, filtration, dimension = surface
+    return slice_payload(filtration, dimension, get(body,"origin",nothing), get(body,"direction",nothing))
 end
 
 function save_analysis(result)
@@ -98,13 +121,19 @@ function route(req)
         elseif path=="/api/persistence"
             return json_response(computed(() -> persistence_analysis(ds,cfg;selected=get(body,"selected",nothing),sample=get(body,"sample",220),dimension=get(body,"dimension",1),threshold=get(body,"threshold",nothing))))
         elseif path=="/api/sensitivity"
-            return json_response(computed(() -> sensitivity(ds,cfg;resolutions=get(body,"resolutions",[6,10,14,18]),gains=get(body,"gains",[1.3,1.7,2.2]))))
+            return json_response(computed(() -> sensitivity(ds,cfg;resolutions=get(body,"resolutions",[6,10,14,18]),gains=get(body,"gains",[1.3,1.7,2.2]),
+                repeats=get(body,"repeats",3),fraction=get(body,"fraction",0.8),expected_cycles=get(body,"expected_cycles",nothing))))
         elseif path=="/api/clustering"
             return json_response(computed(() -> clustering_analysis(ds,cfg;k=get(body,"k",12),tau=get(body,"tau",0.2))))
         elseif path=="/api/timeseries"
             return json_response(computed(() -> timeseries_analysis(ds,body["column"];dimension=get(body,"dimension",3),delay=get(body,"delay",2),window=get(body,"window",60),step=get(body,"step",30))))
         elseif path=="/api/multiparameter"
-            return json_response(computed(() -> multiparameter_analysis(ds,cfg;sample=get(body,"sample",24),dimension=get(body,"dimension",0))))
+            return json_response(computed() do
+                surface = multiparameter_surface(ds, cfg; sample=get(body,"sample",24), dimension=get(body,"dimension",0))
+                save_surface(ds.id, surface)
+            end)
+        elseif path=="/api/multiparameter/slice"
+            return json_response(computed(() -> stored_slice(ds.id, body)))
         elseif path=="/api/export/rows"
             csv=export_rows(ds,get(body,"selected",collect(1:rowcount(ds))))
             return HTTP.Response(200,["Content-Type"=>"text/csv; charset=utf-8","Content-Disposition"=>"attachment; filename=group.csv"],csv)
