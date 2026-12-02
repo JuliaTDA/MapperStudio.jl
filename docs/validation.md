@@ -56,7 +56,7 @@ enterprise scalability or numerical equivalence with Ayasdi's proprietary code.
 
 ## Scientific and API references
 
-The [test suite](../test/runtests.jl) passed **250 assertions on each Julia version**.
+The [test suite](https://github.com/JuliaTDA/MapperStudio.jl/blob/main/test/runtests.jl) passed **250 assertions on each Julia version**.
 
 | Area | Assertions | Reference or behavior checked |
 |---|---:|---|
@@ -78,7 +78,7 @@ The production setup script also completed successfully with strict precompilati
 
 ## Browser workflows
 
-[browser-check.js](../scripts/browser-check.js) passed **28 checks**:
+[browser-check.js](https://github.com/JuliaTDA/MapperStudio.jl/blob/main/scripts/browser-check.js) passed **28 checks**:
 real Mapper and numeric colors; valid form submission; keyboard/pointer/linked
 scatter selection; safe named groups and categorical text; Julia Explain and
 exports; persistence, Betti curves and entropy summaries; cover sensitivity and saved configurations;
@@ -87,7 +87,7 @@ original-data search; workspace data/group/configuration restoration; CSV
 imputation; preservation of a usable model after an invalid configuration;
 mobile configuration/laboratory layouts; and no JavaScript page errors.
 
-[browser-interactions.js](../scripts/browser-interactions.js) passed **8 further
+[browser-interactions.js](https://github.com/JuliaTDA/MapperStudio.jl/blob/main/scripts/browser-interactions.js) passed **8 further
 checks**: node movement without accidental selection, background pan, zoom,
 rectangle selection of all 600 original rows without duplicates, rapid dataset
 changes, a deliberately delayed CSV response, and clearing an old graph when

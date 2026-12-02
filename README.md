@@ -188,3 +188,16 @@ workspace/script round trips; their results are recorded in the validation guide
 Code is under the [MIT license](LICENSE). Historical Ayasdi sources
 and upstream Julia packages retain their own attribution and licenses. The app
 does not use Ayasdi code, logos, data, or proprietary implementation details.
+
+## Build the documentation site
+
+The [public documentation](https://juliatda.github.io/MapperStudio.jl/) includes
+the walkthrough, REST API reference and validation guide.
+
+From the repository root, install the documentation dependencies and serve the generated VitePress site.
+
+```sh
+npm --prefix docs ci
+npm --prefix docs run build
+npm --prefix docs run preview
+```

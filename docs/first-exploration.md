@@ -6,7 +6,7 @@ to the original observations, compare it with the rest of the data, and see
 how the graph changes when you adjust the cover. The dataset has 600 synthetic
 rows, so you can repeat the exercise without importing a file.
 
-[Install and open MapperStudio](../README.md#install-and-start), then select
+[Install and open MapperStudio](index.md#install-and-start), then select
 **Three branches · example** in **Dataset**. On a narrow screen, use
 **Configure** to open the model settings.
 
@@ -73,8 +73,8 @@ Use **Save workspace** to download the data, saved groups and active model
 configuration as JSON. **Open workspace** reconstructs the current graph
 from that file. To rerun the active graph in Julia, open **Edges and
 reproducibility**, choose **Export Julia analysis**, and run the downloaded
-script in an environment with [MapperStudio installed](../README.md#develop-from-a-checkout).
+script in an environment with [MapperStudio installed](index.md#develop-from-a-checkout).
 
-Continue with the [scientific scope](../README.md#scientific-scope) for the
+Continue with the [scientific scope](https://github.com/JuliaTDA/MapperStudio.jl#scientific-scope) for the
 preprocessing rules and limits, or the [REST contract](api.md) to automate
 the same workflow.

@@ -4,3 +4,8 @@ Manifest-v*.toml
 *.mem
 __pycache__/
 .DS_Store
+
+# VitePress documentation
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
